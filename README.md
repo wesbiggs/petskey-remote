@@ -29,7 +29,7 @@ To do without a host process or a network, a special TeensyROM firmware build ma
 
 ## Getting it
 
-Download `petskey-remote-<version>.d64`, `netkbd_host.py` and `netkbd.service` from the [latest release](https://github.com/wesbiggs/petskey-remote/releases/latest), or build them yourself (see "Building and testing").
+Download `petskey-remote-<version>.d64`, `netkbd_host.py` and `netkbd.service` (on a Mac, `netkbd.plist` and `macos.map` instead) from the [latest release](https://github.com/wesbiggs/petskey-remote/releases/latest), or build them yourself (see "Building and testing"). [CHANGELOG.md](CHANGELOG.md) says what changed in each release.
 
 ## Setup on Linux
 
@@ -228,7 +228,7 @@ Known gaps: the keypad keys of the C128 can't be pressed through Xvfb, so they a
 
 ### CI and releases
 
-GitHub Actions runs the unit tests and builds the `.prg` and `.d64` for every push to `main` and every pull request, and keeps them as a build artifact. Pushing a tag such as `v1.0.0` builds with that version and publishes a GitHub release with the `.d64`, the `.prg`, the host program, its systemd unit, the macOS LaunchAgent and keymap, and checksums.
+GitHub Actions runs the unit tests and builds the `.prg` and `.d64` for every push to `main` and every pull request, and keeps them as a build artifact. Pushing a tag such as `v1.0.0` builds with that version and publishes a GitHub release, with that version's section of `CHANGELOG.md` as its notes, containing the `.d64`, the `.prg`, the host program, its systemd unit, the macOS LaunchAgent and keymap, and checksums.
 
 ## How this was made
 

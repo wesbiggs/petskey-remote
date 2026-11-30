@@ -37,8 +37,23 @@ jobs:
           cp host/netkbd_host.py host/netkbd.service host/netkbd.plist host/macos.map dist/
           (cd dist && sha256sum * > SHA256SUMS)
 
+      # The notes are this version's section of CHANGELOG.md; a tag without one fails.
+      - name: Release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          awk -v v="${TAG#v}" '
+            /^## \[/ { if (on) exit; on = index($0, "## [" v "]") == 1; next }
+            /^\[[^]]*\]: / { next }
+            on' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no section for ${TAG#v}"
+            exit 1
+          fi
+          cat notes.md
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/* --verify-tag --title "PETSKEY Remote $TAG" --generate-notes
+        run: gh release create "$TAG" dist/* --verify-tag --title "PETSKEY Remote $TAG" --notes-file notes.md
