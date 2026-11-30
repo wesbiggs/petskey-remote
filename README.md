@@ -6,7 +6,7 @@ PETSKEY Remote lets you use the keyboard of a C64, or a C128 in 64 mode, as the 
  C64/C128 keyboard ──► PETSKEY REMOTE ──► SwiftLink at $DE00 ──► TeensyROM Ethernet ──TCP──► netkbd_host.py ──► /dev/uinput ──► Linux session
 ```
 
-While it runs, the C64 shows its own keyboard with what every key does on the Linux side. Pressed keys light up, and holding SHIFT shows the shifted legends. A C128 gets the C128 keyboard, keypad and all.
+While it runs, the C64 shows its own keyboard with what every key does on the Linux side. Pressed keys light up, and holding SHIFT shows the shifted legends. Pressing SHIFT three times in a row switches C= between Alt and Super (Command on a Mac). A C128 gets the C128 keyboard, keypad and all.
 
 ![The C64 screen in VICE, SHIFT and 2 held](docs/c64-shift.png)
 ![A C128 in 64 mode, in VICE](docs/c128.png)
@@ -25,7 +25,7 @@ The C64 sends raw key positions, not PETSCII, so every key can be held, released
 - A Linux machine with `/dev/uinput` and Python 3 (for example, a Raspberry Pi). Nothing to pip install.
 - A wired link between the two. The examples assume the Linux host is the TeensyROM's gateway on 192.168.7.x.
 
-A proposal for doing without the Linux host, with the TeensyROM itself acting as a USB keyboard for a PC or a MiSTer, is in [docs/USB-KEYBOARD.md](docs/USB-KEYBOARD.md).
+To do without a host process or a network, a special TeensyROM firmware build makes the TeensyROM itself a USB keyboard for a PC, a Mac or a MiSTer: set Special IO to **USB Keyboard** and start PETSKEY REMOTE, which finds it on its own. It is not yet tested on hardware; see [docs/USB-KEYBOARD.md](docs/USB-KEYBOARD.md).
 
 ## Getting it
 
@@ -75,7 +75,7 @@ The same program runs on macOS, with the same options. Instead of creating a key
    host/netkbd_host.py --compile-keymap PETSKEY.K64  --machine c64  --keymap host/macos.map
    host/netkbd_host.py --compile-keymap PETSKEY.K128 --machine c128 --keymap host/macos.map
    ```
-   Copy both onto the disk as described under "Your own keymap". Without them C= is Option on a C64, and there is no Command key.
+   Copy both onto the disk as described under "Your own keymap". Without them C= starts out as Option on a C64; pressing SHIFT three times makes it Command.
 4. To start it when you log in, edit the paths and addresses in `host/netkbd.plist`, then:
    ```
    cp host/netkbd.plist ~/Library/LaunchAgents/com.github.petskey-remote.netkbd.plist
@@ -132,7 +132,7 @@ Keys that are not characters:
 | RUN/STOP | Esc | |
 | RESTORE | Tab (the C64 has no Tab key) | Shift+Tab |
 | CTRL | Ctrl | |
-| C= | Alt on a C64, Super (Windows key) on a C128, which has its own ALT | |
+| C= | Alt on a C64, Super (Windows key) on a C128, which has its own ALT. SHIFT pressed three times in a row, within half a second of each other, switches it between the two; the C64 sends the host the changed keymap, so this does nothing with `--host-keymap` | |
 | SHIFT LOCK | holds Shift, as on the C64 | |
 
 ASCII characters the C64 has no key for are on shifted keys that type only PETSCII graphics on a C64:
@@ -209,7 +209,8 @@ Host → C64: text, shown on the C64's status line.
 
 ```
 make            # build/petskey-remote.prg and build/petskey-remote.d64; needs ACME 0.97 and Python 3
-make test       # unit tests: the host program, and the build tool (layouts, legends, .d64)
+make test       # unit tests: the host program, and the build tools (layouts, legends, .d64, the USB key table)
+make test-6502  # the C64 program's USB path in a 6502 emulator (pip install py65)
 make e2e        # end-to-end in VICE, see below
 ```
 
@@ -217,9 +218,9 @@ make e2e        # end-to-end in VICE, see below
 
 ### End-to-end in VICE
 
-`test/vice_e2e.py` runs the real `.d64` in VICE, headless under Xvfb. The emulated SwiftLink is connected over VICE's ip232 protocol to `test/mock_modem.py`, a stand-in for TeensyROM's modem: it answers `atc` with a gateway address and, on `atdt`, connects to the real host program, which runs in `--dry-run` mode. xdotool presses keys on the emulated keyboard, and the test checks what the host types. It covers the first-run settings, saving and reusing `PETSKEY.CFG`, the keymap upload, plain, shifted and RESTORE keys, quitting, and the automatic connection on a second run. `--machine c128` runs `x128` in 64 mode and also checks the C128's TAB, ESC, HELP, ALT and cursor keys. Screenshots land in `build/e2e-<machine>/`.
+`test/vice_e2e.py` runs the real `.d64` in VICE: headless under Xvfb on Linux, or in a VICE window on macOS. The emulated SwiftLink is connected over VICE's ip232 protocol to `test/mock_modem.py`, a stand-in for TeensyROM's modem: it answers `atc` with a gateway address and, on `atdt`, connects to the real host program, which runs in `--dry-run` mode. Keys are pressed on the emulated keyboard (through xdotool under Xvfb, or as CoreGraphics events posted to the VICE process on macOS), and the test checks what the host types. It covers the first-run settings, saving and reusing `PETSKEY.CFG`, the keymap upload, plain, shifted and RESTORE keys, quitting, and the automatic connection on a second run. `--machine c128` runs `x128` in 64 mode and also checks the C128's TAB, ESC, HELP, ALT and cursor keys. Screenshots land in `build/e2e-<machine>/`.
 
-It needs `x64sc` and `x128` (VICE 3.x), Xvfb, xdotool and ImageMagick. Distribution packages of VICE usually leave out the Commodore ROMs; the VICE source distribution includes them. The test uses VICE's virtual drive, not true drive emulation.
+It needs `x64sc` and `x128` (VICE 3.x). On Linux it also needs Xvfb, xdotool and ImageMagick. On macOS, Homebrew's `vice` is enough (it includes the ROMs); the terminal needs the Accessibility permission (System Settings > Privacy & Security) to post key events, screenshots come from VICE's monitor, and you shouldn't type into the VICE window while the test runs. `--display x11|macos` overrides the platform default. Distribution packages of VICE usually leave out the Commodore ROMs; the VICE source distribution includes them. The test uses VICE's virtual drive, not true drive emulation.
 
 The mock modem is also handy on its own: start it, then run any SwiftLink terminal in VICE with `-acia1 -acia1mode 1 -rsdev1 127.0.0.1:6400 -rsdev1ip232`.
 
