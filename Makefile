@@ -33,7 +33,7 @@ test:
 test-6502: build/petskey-remote.d64
 	$(PYTHON) test/test_usb_6502.py
 
-# End-to-end in VICE (needs x64sc/x128 with ROMs, Xvfb, xdotool, ImageMagick)
+# End-to-end in VICE (needs x64sc/x128 with ROMs; on Linux also Xvfb, xdotool, ImageMagick)
 e2e: build/petskey-remote.d64
 	$(PYTHON) test/vice_e2e.py --machine c64
 	$(PYTHON) test/vice_e2e.py --machine c128
