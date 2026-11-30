@@ -16,8 +16,9 @@ jobs:
         with:
           fetch-depth: 0          # the version shown on screen comes from git describe
 
-      - name: Install ACME
-        run: sudo apt-get update && sudo apt-get install -y acme
+      - uses: wesbiggs/c64-cloud-toolchain@v1.0.1
+        with:
+          packages: acme
 
       - name: Unit tests
         run: make test
@@ -42,3 +43,48 @@ jobs:
             host/netkbd.plist
             host/macos.map
           if-no-files-found: error
+
+  # Experiment: can the VICE end-to-end test run in CI? Two ways to get VICE:
+  #   action:  the c64-cloud-toolchain action (headless VICE 3.10, no window)
+  #   windowed: its setup.sh with C64TC_PREBUILT=0 (Ubuntu's GTK VICE 3.7 and
+  #             the C64 ROMs, checked)
+  # The test drives a VICE window with xdotool under Xvfb. C64 only: neither
+  # way installs the C128 ROMs.
+  e2e:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        vice: [action, windowed]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - if: matrix.vice == 'action'
+        uses: wesbiggs/c64-cloud-toolchain@v1.0.1
+        with:
+          packages: acme xdotool imagemagick xvfb
+
+      - if: matrix.vice == 'windowed'
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/wesbiggs/c64-cloud-toolchain/v1.0.1/setup.sh \
+            | sudo env C64TC_PREBUILT=0 sh -s -- acme xdotool imagemagick xvfb
+
+      - name: Which VICE
+        run: |
+          command -v x64sc
+          x64sc -version 2>&1 | head -3 || true
+
+      - run: make
+
+      - name: End-to-end in VICE (C64)
+        timeout-minutes: 5
+        run: python3 test/vice_e2e.py --machine c64
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ matrix.vice }}
+          path: build/e2e-c64/
+          if-no-files-found: ignore
