@@ -111,7 +111,9 @@ CODE_CAPS    = 89
 
 TICK_CYCLES = 8400        ; CIA1 timer A: ~117 Hz PAL, ~122 Hz NTSC
 HEART_TICKS = 58          ; heartbeat ~twice a second (well inside TeensyROM's 1 s "+++" guard)
-RESTORE_LIT = 15          ; ticks RESTORE stays lit on screen
+RESTORE_LIT = 15          ; ticks RESTORE is held down after its NMI (about 0.12 s): the
+                          ;  key gives no release of its own, and a press let go at once
+                          ;  can be missed on the computer. It stays lit on screen as long.
 KERNAL_TA_PAL  = $4025
 KERNAL_TA_NTSC = $4295
 INIT_TIMEOUT = 10         ; seconds to wait for the init command's OK
@@ -1131,25 +1133,29 @@ main_loop:
    jsr debounce_and_send
    jsr check_caps
    lda restore_flag
-   beq +
+   beq ml_held
    lda #0
    sta restore_flag
    lda stable+7              ; RUN/STOP held too: quit
    bpl ml_restore
    jmp kb_quit
 ml_restore:
-   lda #CODE_RESTORE
-   jsr enqueue
-   jsr show_key
+   lda restore_timer         ; still down from the last press: let it go first,
+   beq +                     ;  so this press is one of its own
    lda #CODE_RESTORE|$80
    jsr enqueue
++  lda #CODE_RESTORE
+   jsr enqueue
+   jsr show_key
    lda #RESTORE_LIT
    sta restore_timer
-+  lda restore_timer
+ml_held:                     ; RESTORE goes up RESTORE_LIT ticks after its press
+   lda restore_timer
    beq +
    dec restore_timer
    bne +
    lda #CODE_RESTORE|$80
+   jsr enqueue
    jsr show_key
 +  inc heart
    lda heart
