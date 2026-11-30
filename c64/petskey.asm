@@ -8,7 +8,8 @@
 ;
 ; While connected it shows a hi-res picture of the keyboard (a C64 or a C128 one)
 ; with what each key does on the Linux side; pressed keys light up, and holding
-; SHIFT shows the shifted legends.
+; SHIFT shows the shifted legends. Three SHIFT presses in a row switch C= between
+; Alt and Command (the GUI key: Super on Linux, Command on a Mac, Windows on a PC).
 ;
 ; Files, on the device the program was loaded from:
 ;   PETSKEY.CFG    settings: modem init command, host, port (written by the program)
@@ -108,12 +109,16 @@ P_BYE      = $fc
 P_HEART    = $fe
 CODE_RESTORE = 88
 CODE_CAPS    = 89
+CODE_CBM     = 61
+LINUX_LALT   = 56
+LINUX_LMETA  = 125
 
 TICK_CYCLES = 8400        ; CIA1 timer A: ~117 Hz PAL, ~122 Hz NTSC
 HEART_TICKS = 58          ; heartbeat ~twice a second (well inside TeensyROM's 1 s "+++" guard)
 RESTORE_LIT = 15          ; ticks RESTORE is held down after its NMI (about 0.12 s): the
                           ;  key gives no release of its own, and a press let go at once
                           ;  can be missed on the computer. It stays lit on screen as long.
+TAP_TICKS   = 60          ; SHIFT presses this close together (about 0.5 s) count as a row
 KERNAL_TA_PAL  = $4025
 KERNAL_TA_NTSC = $4295
 INIT_TIMEOUT = 10         ; seconds to wait for the init command's OK
@@ -1016,33 +1021,7 @@ rk_net:
    jsr send_byte_wait
    lda flags
    jsr send_byte_wait
-   lda #P_MAP
-   jsr send_byte_wait
-   lda #<MAP_BYTES
-   jsr send_byte_wait
-   lda #>MAP_BYTES
-   jsr send_byte_wait
-   lda #<(keys_buf+4)
-   sta ptr2
-   lda #>(keys_buf+4)
-   sta ptr2+1
-   lda #<MAP_BYTES
-   sta cnt
-   lda #>MAP_BYTES
-   sta cnt+1
--  ldy #0
-   lda (ptr2),y
-   jsr send_byte_wait
-   inc ptr2
-   bne +
-   inc ptr2+1
-+  lda cnt
-   bne +
-   dec cnt+1
-+  dec cnt
-   lda cnt
-   ora cnt+1
-   bne -
+   jsr send_map
 
    ; status lines: who we are connected to, no host message yet
    ldx #0
@@ -1186,10 +1165,19 @@ ml_held:                     ; RESTORE goes up RESTORE_LIT ticks after its press
    jsr draw_status_buf
    lda #0
    sta hostlen
-+  lda usb
++  jsr tick_cbm
+   lda usb
    beq +
    jsr usb_show_host
    jmp main_loop
++  lda map_dirty             ; C= switched: the host translates, so it needs the map,
+   beq +                     ;  after the keys queued before the switch
+   ldx qtail
+   cpx qhead
+   bne +
+   lda #0
+   sta map_dirty
+   jsr send_map
 +  lda SW_STAT
    and #ST_DCD
    bne +
@@ -1261,6 +1249,7 @@ service:
    beq sv_done
    lda queue,x
    inc qtail
+   jsr watch_taps
    jmp usb_feed
 +  jsr get_rx
    bcc +
@@ -1272,6 +1261,7 @@ service:
    cpx qhead
    beq +
    lda queue,x
+   jsr watch_taps
    sta SW_DATA
    inc qtail
 sv_done:
@@ -1314,6 +1304,123 @@ pet_to_ascii:
    and #$7f                  ; shifted letters: also capitals in the font
 +  rts
 ++ lda #0
+   rts
+
+; The keymap, to the host (which translates on the network path)
+send_map:
+   lda #P_MAP
+   jsr send_byte_wait
+   lda #<MAP_BYTES
+   jsr send_byte_wait
+   lda #>MAP_BYTES
+   jsr send_byte_wait
+   lda #<(keys_buf+4)
+   sta ptr2
+   lda #>(keys_buf+4)
+   sta ptr2+1
+   lda #<MAP_BYTES
+   sta cnt
+   lda #>MAP_BYTES
+   sta cnt+1
+-  ldy #0
+   lda (ptr2),y
+   jsr send_byte_wait
+   inc ptr2
+   bne +
+   inc ptr2+1
++  lda cnt
+   bne +
+   dec cnt+1
++  dec cnt
+   lda cnt
+   ora cnt+1
+   bne -
+   rts
+
+; A byte on its way out of the queue, to the translator or to the host. Three
+; SHIFT presses in a row, each within TAP_TICKS of the one before, switch C=
+; between Alt and Command; any other key pressed breaks the row. Keeps A.
+watch_taps:
+   cmp #$60                  ; key down codes only
+   bcs ++
+   pha
+   jsr is_shift_code
+   bcc +
+   jsr shift_tap
+   pla
+   rts
++  lda #0
+   sta taps
+   pla
+++ rts
+
+shift_tap:
+   lda tap_timer
+   bne +
+   sta taps
++  lda #TAP_TICKS
+   sta tap_timer
+   inc taps
+   lda taps
+   cmp #3
+   bne +
+   lda #0
+   sta taps
+   jmp toggle_cbm
++  rts
+
+; C='s binding in the keymap, Alt <-> Command, and its legend. A press already
+; down keeps the key it pressed (down_key), so its release still matches.
+toggle_cbm:
+   lda CBM_BIND+1
+   ldx #LINUX_LMETA
+   ldy #0
+   cmp #LINUX_LALT
+   beq +
+   cmp #LINUX_LMETA
+   bne ++
+   ldx #LINUX_LALT
+   ldy #legend_alt-legend_cmd
++  stx CBM_BIND+1
+   ldx #0
+-  lda legend_cmd,y
+   sta CBM_LEGEND,x
+   sta CBM_LEGEND+LEGEND_CHARS,x
+   iny
+   inx
+   cpx #LEGEND_CHARS
+   bne -
+   lda #1
+   sta cbm_redraw
+   sta map_dirty
+++ rts
+
+; Every tick: the SHIFT row's timer, and C= drawn again once it has switched.
+; The drawing is done here rather than in watch_taps, which runs while the
+; queue is being emptied.
+tick_cbm:
+   lda tap_timer
+   beq +
+   dec tap_timer
++  lda cbm_redraw
+   beq +++
+   lda #0
+   sta cbm_redraw
+   ldx #0
+-  lda lay_code,x
+   cmp #CODE_CBM
+   bne +
+   stx cur_key
+   jsr draw_key_both
+   ldx cur_key
++  inx
+   cpx lay_count
+   bne -
+   lda down_flags+CODE_CBM   ; drawn unlit: light it again if it is down
+   beq +++
+   lda #CODE_CBM
+   jmp show_key
++++
    rts
 
 ; Queue A for sending. Keeps A, X and Y. Drops the byte if the queue is full.
@@ -2504,7 +2611,11 @@ at_dial:     !pet "atdt", 0
 ; on-screen (the font is ASCII)
 title64:     !text "PETSKEY REMOTE - C64 KEYBOARD", 0
 title128:    !text "PETSKEY REMOTE - C128 KEYBOARD", 0
-help_ascii:  !text "RUN/STOP+RESTORE: QUIT     HOLD SHIFT: SHIFTED KEYS", 0
+help_ascii:  !text "RUN/STOP+RESTORE: QUIT   HOLD SHIFT: SHIFTED KEYS   SHIFT X3: C= ALT/CMD", 0
+legend_cmd:  !text "Cmd"
+   !fill LEGEND_CHARS-3, 0
+legend_alt:  !text "Alt"
+   !fill LEGEND_CHARS-3, 0
 msg_conn_ascii: !text "CONNECTED TO ", 0
 msg_usb_ascii: !text "USB KEYBOARD (TEENSYROM SPECIAL IO)", 0
 msg_host_ascii: !text "A COMPUTER IS CONNECTED TO THE USB PORT", 0
@@ -2600,6 +2711,10 @@ qtail:        !byte 0
 rxhead:       !byte 0
 rxtail:       !byte 0
 shown_shift:  !byte 0
+taps:         !byte 0      ; SHIFT presses in a row
+tap_timer:    !byte 0      ; ticks left for the next one to count
+cbm_redraw:   !byte 0      ; C= switched and not drawn yet
+map_dirty:    !byte 0      ; C= switched and the host has the old keymap
 hostlen:      !byte 0
 host_ready:   !byte 0
 sk_ev:        !byte 0
@@ -2660,4 +2775,6 @@ down_flags = keys_buf + KEYS_DATA_SIZE   ; per key code: DOWN | its binding's sh
 down_key   = down_flags + NUM_CODES      ; per key code: the Linux key it pressed, 0 for none
 overrides  = down_key + NUM_CODES        ; held codes whose binding sets the shift state, in press order
 end_of_program = overrides + NUM_CODES + 1
+CBM_BIND   = keys_buf + 4 + CODE_CBM * 4                              ; C='s plain binding: flags, Linux key
+CBM_LEGEND = keys_buf + 4 + MAP_BYTES + CODE_CBM * 2 * LEGEND_CHARS   ; its two legends
    !if end_of_program > SCR_S { !error "program overlaps the screens at $8000" }

@@ -6,7 +6,7 @@ PETSKEY Remote lets you use the keyboard of a C64, or a C128 in 64 mode, as the 
  C64/C128 keyboard ──► PETSKEY REMOTE ──► SwiftLink at $DE00 ──► TeensyROM Ethernet ──TCP──► netkbd_host.py ──► /dev/uinput ──► Linux session
 ```
 
-While it runs, the C64 shows its own keyboard with what every key does on the Linux side. Pressed keys light up, and holding SHIFT shows the shifted legends. A C128 gets the C128 keyboard, keypad and all.
+While it runs, the C64 shows its own keyboard with what every key does on the Linux side. Pressed keys light up, and holding SHIFT shows the shifted legends. Pressing SHIFT three times in a row switches C= between Alt and Super (Command on a Mac). A C128 gets the C128 keyboard, keypad and all.
 
 ![The C64 screen in VICE, SHIFT and 2 held](docs/c64-shift.png)
 ![A C128 in 64 mode, in VICE](docs/c128.png)
@@ -75,7 +75,7 @@ The same program runs on macOS, with the same options. Instead of creating a key
    host/netkbd_host.py --compile-keymap PETSKEY.K64  --machine c64  --keymap host/macos.map
    host/netkbd_host.py --compile-keymap PETSKEY.K128 --machine c128 --keymap host/macos.map
    ```
-   Copy both onto the disk as described under "Your own keymap". Without them C= is Option on a C64, and there is no Command key.
+   Copy both onto the disk as described under "Your own keymap". Without them C= starts out as Option on a C64; pressing SHIFT three times makes it Command.
 4. To start it when you log in, edit the paths and addresses in `host/netkbd.plist`, then:
    ```
    cp host/netkbd.plist ~/Library/LaunchAgents/com.github.petskey-remote.netkbd.plist
@@ -132,7 +132,7 @@ Keys that are not characters:
 | RUN/STOP | Esc | |
 | RESTORE | Tab (the C64 has no Tab key) | Shift+Tab |
 | CTRL | Ctrl | |
-| C= | Alt on a C64, Super (Windows key) on a C128, which has its own ALT | |
+| C= | Alt on a C64, Super (Windows key) on a C128, which has its own ALT. SHIFT pressed three times in a row, within half a second of each other, switches it between the two; the C64 sends the host the changed keymap, so this does nothing with `--host-keymap` | |
 | SHIFT LOCK | holds Shift, as on the C64 | |
 
 ASCII characters the C64 has no key for are on shifted keys that type only PETSCII graphics on a C64:

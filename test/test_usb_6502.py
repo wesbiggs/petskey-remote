@@ -209,6 +209,82 @@ class Usb6502Test(unittest.TestCase):
         feed(0xFE)
         self.assertIn((3, 0xFE), dev.writes)
 
+    def test_shift_three_times_switches_commodore(self):
+        C = host.C64_CODES
+        SHIFT, CBM, A = C['LSHIFT'], C['COMMODORE'], C['A']
+        usage = {host.LINUX_KEYS['LEFTALT']: 0xE2, host.LINUX_KEYS['LEFTMETA']: 0xE3}
+        for machine in ('c64', 'c128'):
+            keymap = host.build_keymap(machine, 'symbolic')
+            dev, mem, mpu = self.start(keymap)
+            lab = self.lab
+
+            def out(b):                               # a byte leaving the queue
+                self.call(mem, mpu, lab['watch_taps'], b)
+                self.assertEqual(mpu.a, b, 'watch_taps keeps A')
+                self.call(mem, mpu, lab['usb_feed'], b)
+
+            def tick(n):
+                for _ in range(n):
+                    mem[lab['cbm_redraw']] = 0        # no screen here to draw on
+                    self.call(mem, mpu, lab['tick_cbm'])
+
+            def tap(code, ticks=5):
+                out(code)
+                tick(ticks)
+                out(code | 0x80)
+                tick(ticks)
+
+            def cbm_sends():
+                n = len(dev.writes)
+                tap(CBM)
+                return [w for w in dev.writes[n:] if w[0] != 3]
+
+            first = usage[keymap['plain'][CBM][1]]
+            second = {0xE2: 0xE3, 0xE3: 0xE2}[first]  # the other of Alt and GUI
+            self.assertEqual(cbm_sends(), [(0, first), (1, first)], machine)
+            tap(SHIFT)
+            tap(SHIFT)
+            self.assertEqual(cbm_sends(), [(0, first), (1, first)], f'{machine}: two presses')
+            tap(SHIFT)
+            tap(SHIFT)
+            tap(SHIFT)
+            self.assertEqual(cbm_sends(), [(0, second), (1, second)], f'{machine}: three')
+            self.assertEqual(mem[lab['map_dirty']], 1, 'the network host gets the new map')
+            tap(SHIFT)
+            tap(SHIFT)
+            tap(A)
+            tap(SHIFT)
+            self.assertEqual(cbm_sends(), [(0, second), (1, second)], f'{machine}: broken row')
+            for _ in range(3):
+                tap(SHIFT, 40)
+            self.assertEqual(cbm_sends(), [(0, second), (1, second)], f'{machine}: too slow')
+            n = len(dev.writes)
+            out(CBM)                                  # held through the switch back
+            for _ in range(3):
+                tap(SHIFT)
+            out(CBM | 0x80)
+            self.assertEqual([w for w in dev.writes[n:] if w[1] != 0xE1 and w[0] != 3],
+                             [(0, second), (1, second)], f'{machine}: released as pressed')
+            self.assertEqual(cbm_sends(), [(0, first), (1, first)], f'{machine}: switched back')
+
+    def test_switched_keymap_goes_to_the_network_host(self):
+        dev = Acia()
+        mem, mpu = self.machine(dev)
+        keymap = host.build_keymap('c64', 'symbolic')
+        for i, b in enumerate(b'PKM\x01' + host.encode_map(keymap)):
+            mem[self.lab['keys_buf'] + i] = b
+        shift = host.C64_CODES['LSHIFT']
+        for _ in range(3):
+            self.call(mem, mpu, self.lab['watch_taps'], shift)
+        self.call(mem, mpu, self.lab['send_map'])
+        sent = bytes(v for reg, v in dev.writes if reg == 0)
+        self.assertEqual(sent[0], 0xF1)
+        size = sent[1] | sent[2] << 8
+        cbm = host.C64_CODES['COMMODORE']
+        self.assertEqual(host.decode_map(sent[3:3 + size])['plain'][cbm][1],
+                         host.LINUX_KEYS['LEFTMETA'])
+        self.assertEqual(keymap['plain'][cbm][1], host.LINUX_KEYS['LEFTALT'])
+
     def test_detects_the_usb_registers_and_leaves_them_alone(self):
         dev = UsbKeyboard()
         mem, mpu = self.machine(dev)
