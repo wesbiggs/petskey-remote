@@ -42,3 +42,34 @@ jobs:
             host/netkbd.plist
             host/macos.map
           if-no-files-found: error
+
+  # The real .d64 in VICE 3.10 with its GTK window on Xvfb, keys pressed
+  # with xdotool (see test/vice_e2e.py).
+  e2e:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [c64, c128]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: wesbiggs/c64-cloud-toolchain@v1.1.0
+        with:
+          ui: gtk
+          packages: acme xdotool imagemagick
+
+      - run: make
+
+      - name: End-to-end in VICE (${{ matrix.machine }})
+        timeout-minutes: 5
+        run: python3 test/vice_e2e.py --machine ${{ matrix.machine }}
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ matrix.machine }}
+          path: build/e2e-${{ matrix.machine }}/
+          if-no-files-found: ignore
