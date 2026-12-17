@@ -77,6 +77,7 @@ BORDER     = $d020
 BGCOLOR    = $d021
 VICKBD     = $d02f        ; C128 extended keyboard lines K0-K2
 VICCLK     = $d030        ; C128 2 MHz register: $ff on a C64
+VICKAWARI  = $d03f        ; VIC-II Kawari with its extra registers on: bit 7 reads 0.  VIC-IIe: $ff
 
 SW_DATA    = $de00
 SW_STAT    = $de01
@@ -247,6 +248,8 @@ init_once:
    lda VICCLK
    cmp #$ff
    beq +
+   bit VICKAWARI
+   bpl +
    inc is128
    lda #1
    sta flags

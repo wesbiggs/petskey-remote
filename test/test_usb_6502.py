@@ -304,6 +304,28 @@ class Usb6502Test(unittest.TestCase):
         self.assertEqual(mem[self.lab['usb']], 0)
         self.assertIn((3, 0x1F), dev.writes)
 
+    def test_tells_a_c128_from_a_kawari(self):
+        # (machine, $D030, $D03F, is a C128): a C64's VIC-II has neither register,
+        # a C128's VIC-IIe has $D030 but not $D03F, and a VIC-II Kawari with its
+        # extra registers on answers at $D030 but reads bit 7 of $D03F as 0.
+        cases = [
+            ('C64', 0xFF, 0xFF, False),
+            ('C128', 0xFC, 0xFF, True),
+            ('C64 with a Kawari, $D030 = $FC', 0xFC, 0x7F, False),
+            ('C64 with a Kawari, $D030 = $00', 0x00, 0x00, False),
+        ]
+        for name, d030, d03f, c128 in cases:
+            with self.subTest(name):
+                mem, mpu = self.machine(OpenBus())
+                vic = {0xD030: d030, 0xD03F: d03f}
+                mem.subscribe_to_read(list(vic), lambda addr: vic[addr])
+                self.call(mem, mpu, self.lab['init_once'])
+                self.assertEqual(mem[self.lab['is128']], int(c128))
+                self.assertEqual(mem[self.lab['flags']] & 1, int(c128),
+                                 'the hello tells the host the machine')
+                self.assertEqual(mem[self.lab['lay_count']],
+                                 self.lab['LAY_C128_COUNT' if c128 else 'LAY_C64_COUNT'])
+
     def test_nothing_there(self):
         dev = OpenBus()
         mem, mpu = self.machine(dev)
