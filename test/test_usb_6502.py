@@ -30,6 +30,10 @@ except ImportError:  # pragma: no cover
 PRG = os.path.join(ROOT, 'build', 'petskey-remote.prg')
 LABELS = os.path.join(ROOT, 'build', 'labels')
 IO1 = 0xDE00
+IO2 = 0xDF00
+KBD = 0xDF0B                 # USB Keyboard Out, interface version 2
+DESC = 0xDF38                # Multi IO's descriptor: "TR", Mask1, Mask2, Cfg1, Cfg2
+MIO_KBDOUT = 0x04            # USB Keyboard Out's bit in Mask2
 TRAMPOLINE = 0x02A7          # free in the C64's page 2
 STEP_LIMIT = 200000
 TICK_CYCLES = 8400           # one keyboard scan: a byte must be handled well inside it
@@ -47,18 +51,21 @@ def labels():
 
 
 class UsbKeyboard:
-    """The registers as docs/USB-KEYBOARD.md describes them."""
+    """The registers as docs/USB-KEYBOARD.md describes them: four at $DF0B, and the
+    Multi IO descriptor at $DF38 with USB Keyboard Out in its set (mask2). All else in
+    IO1 and IO2 is open bus."""
 
-    def __init__(self, host_present=True):
+    def __init__(self, host_present=True, mask2=MIO_KBDOUT):
         self.counts = {}
         self.status = 1 if host_present else 0
+        self.mask2 = mask2
         self.writes = []
 
     def held(self):
         return {u for u, n in self.counts.items() if n}
 
     def write(self, addr, value):
-        reg = addr - IO1
+        reg = addr - KBD
         self.writes.append((reg, value))
         valid = value and (value <= 0x7F or 0xE0 <= value <= 0xE7)
         if reg == 0 and valid:
@@ -69,8 +76,11 @@ class UsbKeyboard:
             self.counts.clear()
 
     def read(self, addr):
-        reg = addr - IO1
-        return [self.status, 0, 1, 0, ord('T'), ord('R'), ord('K')][reg] if reg < 7 else 0
+        if KBD <= addr < KBD + 4:
+            return [self.status, 0, 2, 0][addr - KBD]
+        if DESC <= addr < DESC + 6:
+            return [ord('T'), ord('R'), 0, self.mask2, 0, 0][addr - DESC]
+        return 0xFF
 
 
 class Acia:
@@ -85,7 +95,20 @@ class Acia:
 
     def read(self, addr):
         reg = addr - IO1
-        return self.regs[reg] if reg < 4 else 0xFF
+        return self.regs[reg] if 0 <= reg < 4 else 0xFF
+
+
+class Both:
+    """Multi IO with SwiftLink and USB Keyboard Out side by side."""
+
+    def __init__(self, mask2=MIO_KBDOUT):
+        self.acia, self.kbd = Acia(), UsbKeyboard(mask2=mask2)
+
+    def write(self, addr, value):
+        (self.acia if addr < IO2 else self.kbd).write(addr, value)
+
+    def read(self, addr):
+        return (self.acia if addr < IO2 else self.kbd).read(addr)
 
 
 class OpenBus:
@@ -110,8 +133,8 @@ class Usb6502Test(unittest.TestCase):
         for i, b in enumerate(data[2:]):
             mem[load + i] = b
         mem[0xFFD2] = 0x60                     # CHROUT: RTS
-        mem.subscribe_to_write(range(IO1, IO1 + 0x100), device.write)
-        mem.subscribe_to_read(range(IO1, IO1 + 0x100), device.read)
+        mem.subscribe_to_write(range(IO1, IO2 + 0x100), device.write)
+        mem.subscribe_to_read(range(IO1, IO2 + 0x100), device.read)
         mpu = MPU(memory=mem)
         return mem, mpu
 
@@ -295,6 +318,33 @@ class Usb6502Test(unittest.TestCase):
         self.call(mem, mpu, self.lab['rx_off'])
         self.call(mem, mpu, self.lab['rx_on'])
         self.assertEqual(dev.writes, [])
+
+    def test_old_usb_registers_are_not_taken_for_new_ones(self):
+        # interface version 1 ("TRK" at $DE04) is no longer looked for
+        class OldUsb(OpenBus):
+            def read(self, addr):
+                return {0xDE04: ord('T'), 0xDE05: ord('R'), 0xDE06: ord('K')}.get(addr, 0xFF)
+        mem, mpu = self.machine(OldUsb())
+        self.call(mem, mpu, self.lab['detect_io'])
+        self.assertTrue(mpu.p & 1)
+        self.assertEqual(mem[self.lab['usb']], 0)
+
+    def test_usb_beside_a_swiftlink_uses_usb(self):
+        dev = Both()
+        mem, mpu = self.machine(dev)
+        self.call(mem, mpu, self.lab['detect_io'])
+        self.assertFalse(mpu.p & 1)
+        self.assertEqual(mem[self.lab['usb']], 1)
+        self.assertEqual(dev.acia.writes, [])          # the ACIA is left alone
+        self.assertEqual(dev.kbd.writes, [])
+
+    def test_multi_io_without_the_keyboard_uses_the_swiftlink(self):
+        dev = Both(mask2=0)
+        mem, mpu = self.machine(dev)
+        self.call(mem, mpu, self.lab['detect_io'])
+        self.assertFalse(mpu.p & 1)
+        self.assertEqual(mem[self.lab['usb']], 0)
+        self.assertIn((3, 0x1F), dev.acia.writes)
 
     def test_detects_a_swiftlink(self):
         dev = Acia()

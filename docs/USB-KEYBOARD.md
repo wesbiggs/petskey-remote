@@ -2,14 +2,22 @@
 
 Status: built, host-tested only, not yet tried on hardware. The firmware is on the
 `claude/brave-hypatia-ljyd94` branch of [wesbiggs/TeensyROM](https://github.com/wesbiggs/TeensyROM)
-(`docs/USB_Keyboard.md` there has the usage). Suggested by juararob: plug the TeensyROM straight into a PC or a
+(`docs/USB_Keyboard.md` there has the usage).
+
+**Update, interface version 2:** the registers have moved from IO1 `$DE00`–`$DE03` to IO2 `$DF0B`–`$DF0E`,
+and the `"TRK"` ID bytes are gone. A program finds them through the TeensyROM's Multi IO descriptor at
+`$DF38` instead, so the keyboard can run beside the SwiftLink. The firmware is on the
+`proto/combined-special-io` branch of the fork, and its `docs/USB_Keyboard.md` describes it. The registers
+and PETSKEY's side below follow version 2; the firmware design further down is the first version's.
+
+Suggested by juararob: plug the TeensyROM straight into a PC or a
 MiSTer and use the C64 as a real keyboard there, with no host process and no network.
 
 ```
- C64/C128 keyboard ──► PETSKEY REMOTE ──► "USB Keyboard" Special IO at $DE00 ──► TeensyROM ──► USB HID keyboard ──► PC / MiSTer
+ C64/C128 keyboard ──► PETSKEY REMOTE ──► "USB Keyboard Out" Special IO at $DF0B ──► TeensyROM ──► USB HID keyboard ──► PC / MiSTer
 ```
 
-A new Special IO, "USB Keyboard", gives the C64 a few registers in IO1. A program writes "press HID usage
+A new Special IO, "USB Keyboard", gives the C64 a few registers (in IO1 at first, now in IO2). A program writes "press HID usage
 *n*" and "release usage *n*" to them, and the TeensyROM sends the result out of its own USB device port as a
 standard boot-protocol keyboard. Any USB host accepts that with no driver: Windows, macOS, Linux, a PC's BIOS,
 and MiSTer (its Linux side passes USB keyboards to the cores).
@@ -35,21 +43,26 @@ The USB mouse (`IO_Handlers/USBMouse.c`) is the pattern here, in the other direc
 an ID string for software to find it, the bus interrupt doing only what it has to, and the USB work in the
 main loop.
 
-The cost: a Special IO is exclusive, so the keyboard can't run beside the SwiftLink, an REU or GeoRAM. That
-doesn't matter for a keyboard program. The code is written as a self-contained block like the mouse's, so it
+The cost, in the first version: a Special IO is exclusive, so the keyboard couldn't run beside the
+SwiftLink, an REU or GeoRAM. That doesn't matter much for a keyboard program, and in version 2 the registers
+sit in IO2, clear of the SwiftLink, so Multi IO can run the two together. The code is written as a self-contained block like the mouse's, so it
 can sit beside another handler later if someone wants that.
 
 ## The registers
 
-IO1, `$DE00`–`$DE06`. The other IO1 addresses and all of IO2 are open bus.
+IO2, `$DF0B`–`$DF0E`, just past the REU's registers. Nothing else of IO1 or IO2 is answered for them.
 
 | Address | Write | Read |
 |---|---|---|
-| `$DE00` | press HID usage *n* | status: bit 0 = a USB host has set up the keyboard, bit 1 = event queue full |
-| `$DE01` | release usage *n* | the host's LEDs, as HID sends them: bit 0 Num Lock, 1 Caps Lock, 2 Scroll Lock, 3 Compose, 4 Kana |
-| `$DE02` | any value: release every key | interface version, 1 |
-| `$DE03` | any value: heartbeat | 0 |
-| `$DE04`–`$DE06` | — | `"TRK"`, so a program can tell the registers are there |
+| `$DF0B` | press HID usage *n* | status: bit 0 = a USB host has set up the keyboard, bit 1 = event queue full |
+| `$DF0C` | release usage *n* | the host's LEDs, as HID sends them: bit 0 Num Lock, 1 Caps Lock, 2 Scroll Lock, 3 Compose, 4 Kana |
+| `$DF0D` | any value: release every key | interface version, 2 |
+| `$DF0E` | any value: heartbeat | 0 |
+
+They have no ID bytes of their own. A program tells that they are there from Multi IO's descriptor:
+`$DF38`–`$DF39` read `"TR"`, and bit 2 (`$04`) of `$DF3B` (Mask2) is set. USB Keyboard Out run alone answers
+the descriptor the same way. In interface version 1 the registers were at `$DE00`–`$DE03`, with `"TRK"` at
+`$DE04`–`$DE06`.
 
 * **Usages** are from HID's keyboard page (0x07): `$04` is A, `$28` Enter, `$E0`–`$E7` the modifiers (left
   Ctrl, Shift, Alt, GUI, then the right ones). Usage 0, and usages above `$7F` other than the modifiers, are
@@ -63,10 +76,10 @@ IO1, `$DE00`–`$DE06`. The other IO1 addresses and all of IO2 are open bus.
   keyboard ghosts at three keys anyway.)
 * **Heartbeat:** if keys are down and nothing has been written to the registers for 3 seconds, the firmware
   releases every key. That covers a C64 reset or crash with a key down, which would otherwise leave the key
-  repeating on the PC. A program that holds keys must write something at least every second or so: `$DE03` if
+  repeating on the PC. A program that holds keys must write something at least every second or so: `$DF0E` if
   nothing else. With no keys down there's no timeout.
 * **Queue full:** writes go into a 64-entry queue that the main loop empties within a millisecond or two, so
-  typing never comes near it. A program that writes in a tight loop can check bit 1 of `$DE00`. A write to a
+  typing never comes near it. A program that writes in a tight loop can check bit 1 of `$DF0B`. A write to a
   full queue is dropped, except "release every key", which always takes effect.
 * **No USB host** (bit 0 clear): the writes still count, so the keys are right when a host appears; nothing
   goes out until then.
@@ -165,13 +178,14 @@ Tests: `Source/Teensy/tests/usb-kbd.test.js` (a host harness, like the mouse's).
 
 ## PETSKEY's side
 
-One program does both. At start it looks at `$DE00`:
+One program does both. At start it looks for them in this order:
 
-* `"TRK"` at `$DE04`: the USB Keyboard registers. No settings, no dialing: it draws the keyboard and types.
-  The ACIA is never touched, and RESTORE's NMI handler doesn't read it.
-* Otherwise, the ACIA's control and command registers must read back what it writes to them: a SwiftLink,
-  and everything is as before.
-* Neither: it says so (set Special IO to SwiftLink or USB Keyboard) and returns to BASIC, rather than
+* `"TR"` at `$DF38` with bit 2 of `$DF3B` set: the USB Keyboard Out registers at `$DF0B`. No settings, no
+  dialing: it draws the keyboard and types. The ACIA is never touched, even when Multi IO runs a SwiftLink
+  beside the keyboard, and RESTORE's NMI handler doesn't read it.
+* Otherwise, the ACIA at `$DE00`: its control and command registers must read back what it writes to them: a
+  SwiftLink, and everything is as before.
+* Neither: it says so (set Special IO to SwiftLink or USB Keyboard Out) and returns to BASIC, rather than
   waiting for a modem that isn't there.
 
 In USB mode:
@@ -179,20 +193,21 @@ In USB mode:
 * **The translator runs on the 6502.** The key bytes the scan queues (the same protocol stream it sends a
   host) go through `usb_feed`, a copy of `netkbd_host.py`'s `Translator`: pick the plain or SHIFT binding,
   track which held keys force SHIFT on or off and send the one virtual left Shift to match, and turn the
-  C128's CAPS LOCK into a tap per change. It writes usages to `$DE00`/`$DE01`. The firmware's press counts
+  C128's CAPS LOCK into a tap per change. It writes usages to `$DF0B`/`$DF0C`. The firmware's press counts
   replace the translator's own, so the 6502 keeps only what each held key pressed, the keys that override
   SHIFT in press order, and how many SHIFT keys are down: 270 bytes of buffers, under 600 bytes of code.
 * **The keymap files are unchanged.** They hold Linux key codes; the program has a built-in 256-byte Linux
   code → HID usage table (`c64/gen/hidtable.inc`, generated by `tools/hid_keytable.py`). A custom keymap
   works on both paths. Keys with no usage the boot report can carry (LINEFEED, MENU, the media keys, RO)
   type nothing, and are drawn grey on the on-screen keyboard.
-* **Heartbeat:** the twice-a-second `$FE` becomes a write to `$DE03`. **Quitting** (RUN/STOP + RESTORE)
-  writes `$DE02`.
-* **Status line:** "USB KEYBOARD", and whether a computer has set up the keyboard (bit 0 of `$DE00`).
+* **Heartbeat:** the twice-a-second `$FE` becomes a write to `$DF0E`. **Quitting** (RUN/STOP + RESTORE)
+  writes `$DF0D`.
+* **Status line:** "USB KEYBOARD", and whether a computer has set up the keyboard (bit 0 of `$DF0B`).
 
 `test/test_usb_6502.py` (`make test-6502`, needs py65) runs the built program in a 6502 emulator: random key
 sequences through every stock keymap, comparing the keys held after every byte with the host's
-`Translator`, and the start-up detection for all three cases. The network path (`netkbd_host.py`, the
+`Translator`, and the start-up detection: the USB registers, a SwiftLink, both side by side, Multi IO without
+the keyboard, the old `"TRK"` registers, and nothing there. The network path (`netkbd_host.py`, the
 SwiftLink, protocol 2) doesn't change; `make e2e` still passes in VICE on a C64 and a C128.
 
 ## Behavior differences from the host process
@@ -200,7 +215,7 @@ SwiftLink, protocol 2) doesn't change; `make e2e` still passes in VICE on a C64 
 * **Keyboard layout:** HID sends key positions, so the computer's layout setting matters just as it does with
   uinput. The default keymap assumes the computer is set to a US layout. Set to UK, for example, SHIFT+2 types
   `@` instead of `"`, because UK PCs swap those two. The keymap files are the fix, as on the network side.
-* **Caps Lock LED:** readable at `$DE01`. PETSKEY could show it on the status line; that's optional.
+* **Caps Lock LED:** readable at `$DF0C`. PETSKEY could show it on the status line; that's optional.
 * **Power:** the TeensyROM takes power from the C64. Check how the TR+ handles VUSB vs. the C64's 5 V before
   plugging it into a PC or MiSTer that is on while the C64 is off. This is the same situation as `trserial`
   today, so the answer is probably known already.
