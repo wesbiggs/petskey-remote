@@ -28,10 +28,11 @@
 ;   (press only: sent as down + up); 89 C128 CAPS LOCK lock state.
 ; Host -> C64: text, shown on the status line.
 ;
-; USB instead of the network: when the TeensyROM's "USB Keyboard" Special IO is at
-; $DE00 (it reads "TRK" at $DE04), the program uses that instead of the SwiftLink
-; and the TeensyROM is a USB keyboard for whatever its micro-USB port is plugged
-; into. There is no host program then, so the C64 does the host's work: the same
+; USB instead of the network: when the TeensyROM's "USB Keyboard Out" Special IO
+; runs (its registers are at $DF0B-$DF0E, and the Multi IO descriptor at $DF38
+; reads "TR" with USB Keyboard Out in its set), the program uses that instead of
+; the SwiftLink and the TeensyROM is a USB keyboard for whatever its micro-USB port
+; is plugged into. There is no host program then, so the C64 does the host's work: the same
 ; byte stream goes through usb_feed, a 6502 copy of netkbd_host.py's Translator,
 ; which writes HID usage presses and releases to the registers
 ; (docs/USB-KEYBOARD.md). The ACIA is never touched in that mode.
@@ -89,13 +90,16 @@ ST_DCD     = %01000000    ; set = no carrier
 ACIA_CTRL  = %00011111    ; 38400 baud, 8N1
 ACIA_CMD_OFF = %00001011  ; DTR, RTS low/Tx ready, receive interrupt off
 
-; The TeensyROM's "USB Keyboard" Special IO. Its reads have no side effects (an
-; indexed store reads the register before writing it).
-USB_PRESS  = $de00        ; write: press HID usage; read: status
-USB_RELEASE = $de01       ; write: release usage; read: the host's LEDs
-USB_ALLUP  = $de02        ; write: release every key; read: interface version
-USB_HEART  = $de03        ; write: heartbeat (keys held with 3 s of silence are released)
-USB_ID     = $de04        ; read: "TRK"
+; The TeensyROM's "USB Keyboard Out" Special IO, in IO2 since its interface version 2
+; (version 1 was at $DE00-$DE03 with "TRK" at $DE04). Its reads have no side effects
+; (an indexed store reads the register before writing it).
+USB_PRESS  = $df0b        ; write: press HID usage; read: status
+USB_RELEASE = $df0c       ; write: release usage; read: the host's LEDs
+USB_ALLUP  = $df0d        ; write: release every key; read: interface version
+USB_HEART  = $df0e        ; write: heartbeat (keys held with 3 s of silence are released)
+MIO_DESC   = $df38        ; read: the TeensyROM's Multi IO descriptor: "TR", then the running set in the layout of
+MIO_MASK2  = $df3b        ;   EEPROM 4241-4244; Mask2 $04 is USB Keyboard Out (USB Keyboard Out alone answers it too)
+MIO_KBDOUT = $04
 USB_ST_HOST = %00000001   ; status: a USB host has set up the keyboard
 USB_ST_FULL = %00000010   ; status: the event queue is full
 HID_LSHIFT = $e1
@@ -302,16 +306,22 @@ layout_c128:
    rts
 
 
-; What is at $DE00: the USB Keyboard registers (usb = 1), or a SwiftLink, whose
-; control and command registers read back what was written to them. Carry set if
-; neither: nothing is assumed, since another cartridge may be answering there.
+; What is there: the USB Keyboard Out registers at $DF0B (usb = 1), which the
+; descriptor at $DF38 announces ("TR" with USB Keyboard Out in its set), or else a
+; SwiftLink at $DE00, whose control and command registers read back what was
+; written to them. Carry set if neither: nothing is assumed, since another
+; cartridge may be answering there. With both running (Multi IO), USB wins and the
+; ACIA is left alone.
 detect_io:
-   ldx #2
--  lda USB_ID,x
+   ldx #1
+-  lda MIO_DESC,x
    cmp usb_magic,x
    bne di_acia
    dex
    bpl -
+   lda MIO_MASK2
+   and #MIO_KBDOUT
+   beq di_acia
    inc usb
    lda #<msg_usb_found
    ldy #>msg_usb_found
@@ -1614,7 +1624,7 @@ release_key:
    jmp usb_write
 +  rts
 
-; Write A to register $DE00+X. The TeensyROM's queue empties within a millisecond
+; Write A to register $DF0B+X. The TeensyROM's queue empties within a millisecond
 ; or two; a write while it stays full for longer is dropped.
 usb_write:
    sta uw_val
@@ -2601,13 +2611,14 @@ msg_bye:
    !pet "Bye.", C_RETURN, 0
 msg_usb_found:
    !byte C_GREY
-   !pet "USB Keyboard Special IO found.", C_RETURN, C_WHITE, 0
+   !pet "USB Keyboard Out Special IO found.", C_RETURN, C_WHITE, 0
 msg_no_io:
    !byte C_LTRED
-   !pet "Nothing found at $DE00.", C_RETURN, C_WHITE
+   !pet "No SwiftLink or USB Keyboard Out found.", C_RETURN, C_WHITE
    !pet "On a TeensyROM, set Special IO to", C_RETURN
-   !pet "SwiftLink (network) or USB Keyboard,", C_RETURN
-   !pet "then load PETSKEY Remote again.", C_RETURN, 0
+   !pet "SwiftLink (network) or", C_RETURN
+   !pet "USB Keyboard Out, then load", C_RETURN
+   !pet "PETSKEY Remote again.", C_RETURN, 0
 
 at_dial:     !pet "atdt", 0
 
@@ -2635,7 +2646,7 @@ fn_cfg_end
 fn_scratch:  !text "S0:PETSKEY.CFG"
 fn_scratch_end
 keys_magic:  !text "PKM", 1
-usb_magic:   !text "TRK"
+usb_magic:   !text "TR"           ; the start of the Multi IO descriptor
 cfg_magic:   !text "PKC", 1
 
 cfg_defaults:
@@ -2672,7 +2683,7 @@ cfg_port:     !fill PORTMAX+1, 0
 cfg_end
 
 is128:        !byte 0
-usb:          !byte 0      ; 1: the USB Keyboard registers are at $DE00
+usb:          !byte 0      ; 1: the USB Keyboard Out registers are at $DF0B
 usb_shown:    !byte 0
 uw_val:       !byte 0
 bkey:         !byte 0

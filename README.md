@@ -25,7 +25,7 @@ The C64 sends raw key positions, not PETSCII, so every key can be held, released
 - A Linux machine with `/dev/uinput` and Python 3 (for example, a Raspberry Pi). Nothing to pip install.
 - A wired link between the two. The examples assume the Linux host is the TeensyROM's gateway on 192.168.7.x.
 
-To do without a host process or a network, a special TeensyROM firmware build makes the TeensyROM itself a USB keyboard for a PC, a Mac or a MiSTer: set Special IO to **USB Keyboard** and start PETSKEY REMOTE, which finds it on its own. It is not yet tested on hardware; see [docs/USB-KEYBOARD.md](docs/USB-KEYBOARD.md).
+To do without a host process or a network, a special TeensyROM firmware build makes the TeensyROM itself a USB keyboard for a PC, a Mac or a MiSTer: set Special IO to **USB Keyboard Out** and start PETSKEY REMOTE, which finds it on its own. It needs firmware with the keyboard's registers at `$DF0B` (interface version 2); the program no longer looks for the first version's at `$DE00`. It is not yet tested on hardware; see [docs/USB-KEYBOARD.md](docs/USB-KEYBOARD.md).
 
 ## Getting it
 

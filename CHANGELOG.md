@@ -7,6 +7,17 @@ version's section below as its release notes.
 
 ## [Unreleased]
 
+### Changed
+
+- **USB keyboard mode follows the TeensyROM's interface version 2.** The
+  USB Keyboard Out registers moved from IO1 `$DE00`–`$DE03` to IO2
+  `$DF0B`–`$DF0E`, clear of the SwiftLink, and lost their `"TRK"` ID bytes.
+  The C64 program now finds them through the Multi IO descriptor at `$DF38`
+  (`"TR"`, with bit 2 of `$DF3B` set) and writes there. When the keyboard runs
+  beside a SwiftLink, it uses the keyboard and leaves the ACIA alone. Firmware
+  with the first version's registers at `$DE00` is no longer recognized. Not
+  yet tested on hardware.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added
